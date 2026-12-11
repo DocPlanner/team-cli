@@ -2,6 +2,7 @@
 import argparse
 import os
 import sys
+import unicodedata
 from datetime import datetime, timezone
 
 from team_cli.auth import require_auth, get_user_info, login as auth_login, get_valid_tokens, clear_tokens
@@ -146,6 +147,7 @@ def cmd_request(args):
 
     policy = policy_data["policy"]
     max_duration = int(settings.get("duration", 9)) if settings else 9
+    ticket_required = _ticket_required(settings)
 
     # Build flat lists
     all_accounts = {}
@@ -156,10 +158,54 @@ def cmd_request(args):
     # Determine if interactive or flag mode
     if args.account:
         # Flag mode: single request
-        _request_flag_mode(args, tokens, user, policy, all_accounts, max_duration)
+        _request_flag_mode(args, tokens, user, policy, all_accounts, max_duration,
+                           ticket_required=ticket_required)
     else:
         # Interactive mode: multi-select
-        _request_interactive_mode(tokens, user, policy, all_accounts, max_duration, args)
+        _request_interactive_mode(tokens, user, policy, all_accounts, max_duration, args,
+                                  ticket_required=ticket_required)
+
+
+TICKET_REQUIRED_MESSAGE = (
+    "A ticket is required: the TEAM settings require a ticket on every request. "
+    "Give your change ticket with --ticket (for example --ticket ABC-123) "
+    "or at the ticket prompt."
+)
+
+
+def _ticket_required(settings: dict | None) -> bool:
+    """True only when the TEAM settings explicitly require a ticket."""
+    return bool(settings) and settings.get("ticketNo") is True
+
+
+# Code points that show nothing although their category is a letter or symbol,
+# plus the Unicode Default_Ignorable_Code_Point ranges (hangul fillers,
+# variation selectors, tag characters, ...).
+_INVISIBLE_RANGES = (
+    (0x00AD, 0x00AD), (0x034F, 0x034F), (0x061C, 0x061C), (0x115F, 0x1160),
+    (0x17B4, 0x17B5), (0x180B, 0x180F), (0x200B, 0x200F), (0x202A, 0x202E),
+    (0x2060, 0x206F), (0x2800, 0x2800), (0x3164, 0x3164), (0xFE00, 0xFE0F),
+    (0xFEFF, 0xFEFF), (0xFFA0, 0xFFA0), (0xFFF0, 0xFFF8), (0x1BCA0, 0x1BCA3),
+    (0x1D173, 0x1D17A), (0xE0000, 0xE0FFF),
+)
+
+
+def _is_visible(ch: str) -> bool:
+    """A letter, number, punctuation or symbol that is not invisible."""
+    if unicodedata.category(ch)[0] not in "LNPS":
+        return False  # marks, separators, control, format, unassigned
+    code = ord(ch)
+    return not any(low <= code <= high for low, high in _INVISIBLE_RANGES)
+
+
+def _ticket_missing(ticket: str | None) -> bool:
+    """True when the ticket has no visible character.
+
+    Empty, whitespace-only and invisible-only values (zero-width spaces,
+    combining marks, variation selectors, fillers) count as missing.
+    The server checks the ticket format.
+    """
+    return not any(_is_visible(ch) for ch in (ticket or ""))
 
 
 def _find_account(query: str, all_accounts: dict) -> dict | None:
@@ -256,7 +302,7 @@ def _poll_request(request_id: str, tokens: dict, timeout: int = 600, interval: i
     sys.exit(2)
 
 
-def _request_flag_mode(args, tokens, user, policy, all_accounts, max_duration):
+def _request_flag_mode(args, tokens, user, policy, all_accounts, max_duration, ticket_required=False):
     """Handle request creation via CLI flags."""
     account = _find_account(args.account, all_accounts)
     if not account:
@@ -294,6 +340,9 @@ def _request_flag_mode(args, tokens, user, policy, all_accounts, max_duration):
         sys.exit(1)
 
     ticket = args.ticket or ""
+    if ticket_required and _ticket_missing(ticket):
+        print(TICKET_REQUIRED_MESSAGE, file=sys.stderr)
+        sys.exit(1)
     start_time = args.start or datetime.now(timezone.utc).isoformat()
 
     result = _submit_request(tokens, user, account, role, duration, start_time, justification, ticket)
@@ -318,7 +367,7 @@ def _wait_for_request(request_id: str, tokens: dict, timeout: int):
         sys.exit(1)
 
 
-def _request_interactive_mode(tokens, user, policy, all_accounts, max_duration, args):
+def _request_interactive_mode(tokens, user, policy, all_accounts, max_duration, args, ticket_required=False):
     """Handle interactive multi-account request flow."""
     accounts_list = sorted(all_accounts.values(), key=lambda a: a["name"])
     selected_accounts = select_accounts(accounts_list)
@@ -408,6 +457,10 @@ def _request_interactive_mode(tokens, user, policy, all_accounts, max_duration, 
         if i == 0 and prev_justification is None:
             prev_justification = justification
             prev_ticket = ticket
+
+        if ticket_required and _ticket_missing(ticket):
+            print(f"  ✗ {acct['name']} → not sent: {TICKET_REQUIRED_MESSAGE}")
+            continue
 
         result = _submit_request(tokens, user, acct, acct_role, duration, start_time, justification, ticket)
         if result:
