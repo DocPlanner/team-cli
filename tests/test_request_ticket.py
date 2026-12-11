@@ -107,14 +107,26 @@ class RequestTicketTest(unittest.TestCase):
     # Interactive mode ----------------------------------------------------
 
     def test_interactive_mode_does_not_send_without_a_ticket_when_required(self):
-        code, create, out, _err = self._run(
-            [], _settings(ticket_no=True),
-            prompts=[("Placeholder reason", "")],
-        )
-        self.assertEqual(code, 0)
-        create.assert_not_called()
-        self.assertIn("not sent", out)
-        self.assertIn("A ticket is required", out)
+        for blank in ("", " ", "   ", "\t", "\n", " \t\n "):
+            with self.subTest(blank=blank):
+                code, create, out, _err = self._run(
+                    [], _settings(ticket_no=True),
+                    prompts=[("Placeholder reason", blank)],
+                )
+                self.assertEqual(code, 0)
+                create.assert_not_called()
+                self.assertIn("not sent", out)
+                self.assertIn("A ticket is required", out)
+
+    def test_interactive_mode_with_blank_ticket_flag_when_required(self):
+        for blank in ("", "   ", "\t"):
+            with self.subTest(blank=blank):
+                code, create, out, _err = self._run(
+                    ["-j", "Placeholder reason", "-t", blank], _settings(ticket_no=True),
+                )
+                self.assertEqual(code, 0)
+                create.assert_not_called()
+                self.assertIn("not sent", out)
 
     def test_interactive_mode_with_justification_flag_and_no_ticket_when_required(self):
         code, create, out, _err = self._run(
@@ -138,7 +150,7 @@ class RequestTicketTest(unittest.TestCase):
         self.assertNotIn(f"{ACCOUNT['name']} → not sent", out)
 
     def test_interactive_mode_unchanged_when_no_ticket_is_required(self):
-        for settings in (_settings(ticket_no=False), _settings(), None):
+        for settings in (_settings(ticket_no=False), _settings(), {}, None):
             with self.subTest(settings=settings):
                 code, create, _out, _err = self._run(
                     [], settings, prompts=[("Placeholder reason", "")],
