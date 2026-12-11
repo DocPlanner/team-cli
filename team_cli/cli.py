@@ -146,6 +146,7 @@ def cmd_request(args):
 
     policy = policy_data["policy"]
     max_duration = int(settings.get("duration", 9)) if settings else 9
+    ticket_required = _ticket_required(settings)
 
     # Build flat lists
     all_accounts = {}
@@ -156,10 +157,28 @@ def cmd_request(args):
     # Determine if interactive or flag mode
     if args.account:
         # Flag mode: single request
-        _request_flag_mode(args, tokens, user, policy, all_accounts, max_duration)
+        _request_flag_mode(args, tokens, user, policy, all_accounts, max_duration,
+                           ticket_required=ticket_required)
     else:
         # Interactive mode: multi-select
-        _request_interactive_mode(tokens, user, policy, all_accounts, max_duration, args)
+        _request_interactive_mode(tokens, user, policy, all_accounts, max_duration, args,
+                                  ticket_required=ticket_required)
+
+
+TICKET_REQUIRED_MESSAGE = (
+    "A ticket is required: the TEAM settings require a ticket on every request. "
+    "Give your change ticket with --ticket (for example --ticket ABC-123) "
+    "or at the ticket prompt."
+)
+
+
+def _ticket_required(settings: dict | None) -> bool:
+    """True only when the TEAM settings explicitly require a ticket."""
+    return bool(settings) and settings.get("ticketNo") is True
+
+
+def _ticket_missing(ticket: str | None) -> bool:
+    return not (ticket or "").strip()
 
 
 def _find_account(query: str, all_accounts: dict) -> dict | None:
@@ -256,7 +275,7 @@ def _poll_request(request_id: str, tokens: dict, timeout: int = 600, interval: i
     sys.exit(2)
 
 
-def _request_flag_mode(args, tokens, user, policy, all_accounts, max_duration):
+def _request_flag_mode(args, tokens, user, policy, all_accounts, max_duration, ticket_required=False):
     """Handle request creation via CLI flags."""
     account = _find_account(args.account, all_accounts)
     if not account:
@@ -294,6 +313,9 @@ def _request_flag_mode(args, tokens, user, policy, all_accounts, max_duration):
         sys.exit(1)
 
     ticket = args.ticket or ""
+    if ticket_required and _ticket_missing(ticket):
+        print(TICKET_REQUIRED_MESSAGE, file=sys.stderr)
+        sys.exit(1)
     start_time = args.start or datetime.now(timezone.utc).isoformat()
 
     result = _submit_request(tokens, user, account, role, duration, start_time, justification, ticket)
@@ -318,7 +340,7 @@ def _wait_for_request(request_id: str, tokens: dict, timeout: int):
         sys.exit(1)
 
 
-def _request_interactive_mode(tokens, user, policy, all_accounts, max_duration, args):
+def _request_interactive_mode(tokens, user, policy, all_accounts, max_duration, args, ticket_required=False):
     """Handle interactive multi-account request flow."""
     accounts_list = sorted(all_accounts.values(), key=lambda a: a["name"])
     selected_accounts = select_accounts(accounts_list)
@@ -408,6 +430,10 @@ def _request_interactive_mode(tokens, user, policy, all_accounts, max_duration, 
         if i == 0 and prev_justification is None:
             prev_justification = justification
             prev_ticket = ticket
+
+        if ticket_required and _ticket_missing(ticket):
+            print(f"  ✗ {acct['name']} → not sent: {TICKET_REQUIRED_MESSAGE}")
+            continue
 
         result = _submit_request(tokens, user, acct, acct_role, duration, start_time, justification, ticket)
         if result:
