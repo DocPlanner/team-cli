@@ -61,7 +61,9 @@ class RequestTicketTest(unittest.TestCase):
     # Flag mode -----------------------------------------------------------
 
     def test_flag_mode_stops_when_a_ticket_is_required_and_missing(self):
-        for extra in ([], ["--ticket", ""], ["--ticket", "   "], ["--ticket", "\t"]):
+        for extra in ([], ["--ticket", ""], ["--ticket", "   "], ["--ticket", "\t"],
+                      ["--ticket", "\u200b"], ["--ticket", "\u00a0"], ["--ticket", "\ufeff"],
+                      ["--ticket", " \u200b\u200d\u2060 "]):
             with self.subTest(extra=extra):
                 code, create, _out, err = self._run(
                     ["-a", ACCOUNT["name"], "-j", "Placeholder reason", *extra],
@@ -94,6 +96,27 @@ class RequestTicketTest(unittest.TestCase):
                     self.assertEqual(create.call_args.args[0]["ticketNo"], sent)
                     self.assertNotIn("A ticket is required", err)
 
+    def test_flag_mode_sends_visible_text_unchanged_when_required(self):
+        # The CLI checks only for a blank ticket. The server checks the format.
+        for ticket in ("ABC-123", "x", "free text", "\u200bABC-123"):
+            with self.subTest(ticket=ticket):
+                code, create, _out, _err = self._run(
+                    ["-a", ACCOUNT["name"], "-j", "Placeholder reason", "-t", ticket],
+                    _settings(ticket_no=True),
+                )
+                self.assertEqual(code, 0)
+                create.assert_called_once()
+                self.assertEqual(create.call_args.args[0]["ticketNo"], ticket)
+
+    def test_ticket_missing_helper(self):
+        for blank in (None, "", " ", "\t\n", "\u200b", "\u200c", "\u200d", "\u2060",
+                      "\ufeff", "\u00a0", "\u3000", "\u2028", "\x00", " \u200b "):
+            with self.subTest(blank=blank):
+                self.assertTrue(cli._ticket_missing(blank))
+        for text in ("ABC-123", "x", "\u200bx", "1"):
+            with self.subTest(text=text):
+                self.assertFalse(cli._ticket_missing(text))
+
     def test_only_boolean_true_requires_a_ticket(self):
         for value in ("true", 1, "yes"):
             with self.subTest(value=value):
@@ -107,7 +130,8 @@ class RequestTicketTest(unittest.TestCase):
     # Interactive mode ----------------------------------------------------
 
     def test_interactive_mode_does_not_send_without_a_ticket_when_required(self):
-        for blank in ("", " ", "   ", "\t", "\n", " \t\n "):
+        for blank in ("", " ", "   ", "\t", "\n", " \t\n ", "\u200b", "\u00a0", "\ufeff",
+                      "\u3000", " \u200b\u200d\u2060 "):
             with self.subTest(blank=blank):
                 code, create, out, _err = self._run(
                     [], _settings(ticket_no=True),
@@ -119,7 +143,7 @@ class RequestTicketTest(unittest.TestCase):
                 self.assertIn("A ticket is required", out)
 
     def test_interactive_mode_with_blank_ticket_flag_when_required(self):
-        for blank in ("", "   ", "\t"):
+        for blank in ("", "   ", "\t", "\u200b", "\u00a0"):
             with self.subTest(blank=blank):
                 code, create, out, _err = self._run(
                     ["-j", "Placeholder reason", "-t", blank], _settings(ticket_no=True),

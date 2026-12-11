@@ -2,6 +2,7 @@
 import argparse
 import os
 import sys
+import unicodedata
 from datetime import datetime, timezone
 
 from team_cli.auth import require_auth, get_user_info, login as auth_login, get_valid_tokens, clear_tokens
@@ -178,7 +179,15 @@ def _ticket_required(settings: dict | None) -> bool:
 
 
 def _ticket_missing(ticket: str | None) -> bool:
-    return not (ticket or "").strip()
+    """True when the ticket is empty or has only blank or invisible characters.
+
+    Blank: whitespace (including no-break spaces). Invisible: format and control
+    characters such as a zero-width space. The server checks the ticket format.
+    """
+    return all(
+        ch.isspace() or unicodedata.category(ch) in ("Cc", "Cf", "Zs", "Zl", "Zp")
+        for ch in (ticket or "")
+    )
 
 
 def _find_account(query: str, all_accounts: dict) -> dict | None:
