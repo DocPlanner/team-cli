@@ -63,7 +63,9 @@ class RequestTicketTest(unittest.TestCase):
     def test_flag_mode_stops_when_a_ticket_is_required_and_missing(self):
         for extra in ([], ["--ticket", ""], ["--ticket", "   "], ["--ticket", "\t"],
                       ["--ticket", "\u200b"], ["--ticket", "\u00a0"], ["--ticket", "\ufeff"],
-                      ["--ticket", " \u200b\u200d\u2060 "]):
+                      ["--ticket", " \u200b\u200d\u2060 "], ["--ticket", "\u034f"],
+                      ["--ticket", "\ufe0f"], ["--ticket", "\u3164"], ["--ticket", "\u2800"],
+                      ["--ticket", "\u0301"], ["--ticket", "\U000e0020"]):
             with self.subTest(extra=extra):
                 code, create, _out, err = self._run(
                     ["-a", ACCOUNT["name"], "-j", "Placeholder reason", *extra],
@@ -110,10 +112,17 @@ class RequestTicketTest(unittest.TestCase):
 
     def test_ticket_missing_helper(self):
         for blank in (None, "", " ", "\t\n", "\u200b", "\u200c", "\u200d", "\u2060",
-                      "\ufeff", "\u00a0", "\u3000", "\u2028", "\x00", " \u200b "):
-            with self.subTest(blank=blank):
+                      "\ufeff", "\u00a0", "\u3000", "\u2028", "\x00", " \u200b ",
+                      "\u034f", "\ufe0f", "\ufe00", "\u180b", "\u0301", "\u20dd",
+                      "\u3164", "\u115f", "\u1160", "\uffa0", "\u2800", "\u00ad",
+                      "\u061c", "\u17b4", "\U000e0020", "\U000e0100", "\U0001d173",
+                      "\U0001bca0", "\ue000", "\u0378", "\u034f\ufe0f\u200b"):
+            with self.subTest(blank=repr(blank)):
                 self.assertTrue(cli._ticket_missing(blank))
-        for text in ("ABC-123", "x", "\u200bx", "1"):
+        for ch in (chr(c) for c in range(0x21, 0x7f)):  # every printable ASCII character
+            with self.subTest(ch=ch):
+                self.assertFalse(cli._ticket_missing(ch))
+        for text in ("ABC-123", "x", "\u200bx", "1", "\u034fx", "-", "#", "\u00e9"):
             with self.subTest(text=text):
                 self.assertFalse(cli._ticket_missing(text))
 
@@ -131,7 +140,8 @@ class RequestTicketTest(unittest.TestCase):
 
     def test_interactive_mode_does_not_send_without_a_ticket_when_required(self):
         for blank in ("", " ", "   ", "\t", "\n", " \t\n ", "\u200b", "\u00a0", "\ufeff",
-                      "\u3000", " \u200b\u200d\u2060 "):
+                      "\u3000", " \u200b\u200d\u2060 ", "\u034f", "\ufe0f", "\u3164",
+                      "\u115f", "\uffa0", "\u2800", "\u0301", "\u00ad"):
             with self.subTest(blank=blank):
                 code, create, out, _err = self._run(
                     [], _settings(ticket_no=True),
@@ -143,7 +153,7 @@ class RequestTicketTest(unittest.TestCase):
                 self.assertIn("A ticket is required", out)
 
     def test_interactive_mode_with_blank_ticket_flag_when_required(self):
-        for blank in ("", "   ", "\t", "\u200b", "\u00a0"):
+        for blank in ("", "   ", "\t", "\u200b", "\u00a0", "\u034f", "\ufe0f"):
             with self.subTest(blank=blank):
                 code, create, out, _err = self._run(
                     ["-j", "Placeholder reason", "-t", blank], _settings(ticket_no=True),
